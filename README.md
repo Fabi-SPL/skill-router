@@ -55,6 +55,12 @@ so it reaches no catalog and stays readable by path. Nothing is deleted, and
 npx github:Fabi-SPL/skill-router revert
 ```
 
+`apply` refuses a plan whose router would land on a folder the plan does not
+move, such as a skill installed after `plan` ran. A second `apply` is recorded
+as its own round, and `revert` undoes every round, newest first. It removes
+only the router files `apply` wrote, and a router folder only once it is
+empty; anything else it finds there stays and is listed.
+
 **The clustering is mechanical; the grouping is not.** On the 89-skill catalog
 above the automatic pass reaches 35 entries and 19,114 bytes, a 69% cut. The
 hand-grouped version in this README reaches 9 entries and 8,351 bytes, 86%.

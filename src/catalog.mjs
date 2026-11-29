@@ -100,5 +100,8 @@ export function measure(root) {
     largest: skills[0] ? { name: skills[0].dir, bytes: skills[0].catalogBytes } : null,
     symlinks: skills.filter((s) => s.isSymlink).length,
     skills,
+    // Every name in the root, skill or not: a folder someone has started but
+    // not given a SKILL.md yet still owns its name.
+    occupied: readdirSync(root),
   }
 }

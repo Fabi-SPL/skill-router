@@ -151,7 +151,8 @@ export function plan(measured, { threshold = 0.09, maxSize = 14, minSize = 3 } =
 
   // A router name that collides with a skill it does not absorb would clobber
   // it on apply. Rename rather than fail, and say so in the plan.
-  const taken = new Set(measured.skills.map((s) => s.dir))
+  // Folders without a SKILL.md count too, or the router lands inside one.
+  const taken = new Set([...measured.skills.map((s) => s.dir), ...(measured.occupied || [])])
   const used = new Set()
   for (const r of routers) {
     const absorbs = new Set(r.members.map((m) => m.dir))

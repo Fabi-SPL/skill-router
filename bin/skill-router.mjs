@@ -18,13 +18,45 @@ import { measure } from '../src/catalog.mjs'
 import { plan as makePlan } from '../src/plan.mjs'
 import { apply, revert, ops } from '../src/apply.mjs'
 
-const argv = process.argv.slice(2)
-const cmd = argv.find((a) => !a.startsWith('-'))
-const rest = argv.filter((a) => a !== cmd && !a.startsWith('-'))
-const flag = (name) => argv.includes(`--${name}`)
-const opt = (name, fallback) => {
-  const i = argv.indexOf(`--${name}`)
-  return i === -1 ? fallback : argv[i + 1]
+// Options that take a value consume the word after them (or `--name=value`),
+// so `plan --out mine.json ~/skills` reads mine.json as the plan file and
+// ~/skills as the root, in any order.
+const VALUED = new Set(['out', 'threshold', 'max-size', 'min-size', 'root', 'lib'])
+const BARE = new Set(['yes', 'json'])
+
+function parseArgs(argv) {
+  const words = []
+  const opts = {}
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (!a.startsWith('-')) {
+      words.push(a)
+      continue
+    }
+    const body = a.replace(/^-+/, '')
+    const eq = body.indexOf('=')
+    const name = eq === -1 ? body : body.slice(0, eq)
+    if (BARE.has(name) && eq === -1) {
+      opts[name] = true
+      continue
+    }
+    if (!VALUED.has(name)) throw new Error(`unknown option: ${a}`)
+    const value = eq === -1 ? argv[++i] : body.slice(eq + 1)
+    if (value === undefined || value === '') throw new Error(`${a} needs a value`)
+    opts[name] = value
+  }
+  return { words, opts }
+}
+
+let words = []
+let opts = {}
+const flag = (name) => opts[name] === true
+const opt = (name, fallback) => (name in opts ? opts[name] : fallback)
+const num = (name, fallback) => {
+  if (!(name in opts)) return fallback
+  const x = Number(opts[name])
+  if (!Number.isFinite(x)) throw new Error(`--${name} takes a number, not ${opts[name]}`)
+  return x
 }
 
 const DEFAULT_ROOT = join(homedir(), '.claude', 'skills')
@@ -33,7 +65,7 @@ const pct = (before, after) => (before ? `${Math.round((1 - after / before) * 10
 
 function cmdMeasure(root) {
   const m = measure(root)
-  if (flag('json')) return console.log(JSON.stringify(m, (k, v) => (k === 'skills' ? undefined : v), 2))
+  if (flag('json')) return console.log(JSON.stringify(m, (k, v) => (k === 'skills' || k === 'occupied' ? undefined : v), 2))
   console.log(`root                ${m.root}`)
   console.log(`entries             ${n(m.entries)}`)
   console.log(`catalog bytes       ${n(m.catalogBytes)}      (frontmatter, injected every turn)`)
@@ -47,9 +79,9 @@ function cmdMeasure(root) {
 
 function cmdPlan(root) {
   const p = makePlan(measure(root), {
-    threshold: Number(opt('threshold', 0.09)),
-    maxSize: Number(opt('max-size', 14)),
-    minSize: Number(opt('min-size', 3)),
+    threshold: num('threshold', 0.09),
+    maxSize: num('max-size', 14),
+    minSize: num('min-size', 3),
   })
   const out = resolve(opt('out', 'router-plan.json'))
   writeFileSync(out, JSON.stringify(p, null, 2), 'utf8')
@@ -88,7 +120,8 @@ function cmdApply(planPath) {
   const lib = resolve(opt('lib', join(dirname(root), `${basename(root)}-lib`)))
 
   if (!flag('yes')) {
-    const planned = ops(p, { root, lib })
+    // The same checks apply runs, so a stale plan is refused before --yes.
+    const { planned } = apply(p, { root, lib, dryRun: true })
     for (const op of planned) {
       if (op.kind === 'write') console.log(`  write  ${op.path}`)
       else console.log(`  move   ${op.from}\n      -> ${op.to}${op.symlink ? '   (symlink)' : ''}`)
@@ -105,10 +138,14 @@ function cmdApply(planPath) {
 }
 
 function cmdRevert(root) {
-  console.log(`reverted ${revert({ root })} operations in ${root}`)
+  const { reverted, kept } = revert({ root })
+  console.log(`reverted ${reverted} operations in ${root}`)
+  if (kept.length) console.log(`\nLeft in place, nothing deleted:\n  ${kept.join('\n  ')}`)
 }
 
 try {
+  ;({ words, opts } = parseArgs(process.argv.slice(2)))
+  const [cmd, ...rest] = words
   const root = resolve(rest[0] || DEFAULT_ROOT)
   if (cmd === 'measure' || !cmd) cmdMeasure(root)
   else if (cmd === 'plan') cmdPlan(root)
