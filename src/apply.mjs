@@ -10,8 +10,11 @@
 // meantime stays where they left it.
 
 import { mkdirSync, writeFileSync, readFileSync, renameSync, rmSync, rmdirSync, existsSync, cpSync, lstatSync, readdirSync } from 'node:fs'
-import { join, dirname, sep } from 'node:path'
+import { join, dirname, basename, sep } from 'node:path'
 import { createHash } from 'node:crypto'
+import { readSkill, scan } from './catalog.mjs'
+import { readSettings } from './marks.mjs'
+import { routerHeader } from './plan.mjs'
 
 const STATE = '.skill-router-state.json'
 
@@ -46,17 +49,23 @@ function move(from, to) {
 // The router body names every skill by its full path in the library, the way
 // the routers this README measured do. A path relative to a folder the body
 // never names leaves the model to guess where the library is.
+//
+// This text goes through Claude Code's loader, and the descriptions in it come
+// from other people's files. A command in one of them must not run here.
+// Cut first and defused last, so the text that is written is the text checked.
+const cell = (text) =>
+  text.replace(/\s+/g, ' ').split(/(?<=[.!?])\s/)[0].slice(0, 160)
+    .replace(/`(?=!)/g, '` ').replace(/!(?=`)/g, '! ').replaceAll('|', '\\|')
+
 function routerBody(router, lib) {
   const at = lib.split(sep).join('/')
   const rows = router.members
-    .map((m) => {
-      const one = (m.description || '').split(/(?<=[.!?])\s/)[0].slice(0, 160)
-      return `| \`${m.dir}\` | ${one} | \`${at}/${m.dir}/SKILL.md\` |`
-    })
+    .map((m) => `| \`${m.dir}\` | ${cell(m.description || '')} | \`${at}/${m.dir}/SKILL.md\` |`)
     .join('\n')
   return `
 Read the file for the skill that fits, then follow it. Each path is that
 skill's own SKILL.md in the library, where it was moved out of the catalog.
+Files it mentions, and CLAUDE_SKILL_DIR, mean that file's folder, not this one.
 
 | skill | when it applies | read |
 |---|---|---|
@@ -91,13 +100,22 @@ export function ops(plan, { root, lib }) {
 // A plan can go stale between `plan` and `apply`: a skill gets installed, a
 // folder gets started. Anything that is not part of the plan is someone's work,
 // so the checks below refuse rather than write over it.
-function problemsWith(plan, planned) {
+//
+// The headers are read again as well. The plan may be older than the mark on a
+// skill, or written by a version that did not know the mark.
+function problemsWith(plan, planned, { root, settings }) {
   const problems = []
   const moved = new Set()
+  const names = new Set(readdirSync(root))
   for (const r of plan.routers) {
     for (const m of r.members) {
       if (moved.has(m.dir)) problems.push(`listed in two routers: ${m.dir}`)
       moved.add(m.dir)
+      // `./deploy` and `Deploy` can reach the folder `deploy`, but not the
+      // settings that bar it by name.
+      if (!names.has(m.dir)) problems.push(`no folder with exactly this name in ${root}: ${m.dir}`)
+      const barred = readSkill(join(root, m.dir), m.dir, settings)?.barred
+      if (barred) problems.push(`barred from the model by its owner: ${m.dir} (${barred}); run plan again, or take it out of the plan`)
     }
   }
   const named = new Set()
@@ -119,9 +137,52 @@ function problemsWith(plan, planned) {
   return problems
 }
 
+// What the model no longer gets once it reads these files itself. Nothing here
+// stops apply; someone put the skill into the plan, and is told what it costs.
+function lostBehindRouters(plan, { root, settings }) {
+  const lost = []
+  for (const r of plan.routers)
+    for (const m of r.members) {
+      const s = readSkill(join(root, m.dir), m.dir, settings)
+      const what = s ? [...s.needsLoader, ...s.conveniences] : []
+      if (what.length) lost.push({ dir: m.dir, what })
+    }
+  return lost
+}
+
+// Where the originals of a root go when nobody says otherwise.
+export const defaultLib = (root) => join(dirname(root), `${basename(root)}-lib`)
+
+// Barred skills in a library that a router still offers: moved before this
+// version knew the mark, or marked since. Found by what the routers say and not
+// by the record of apply, because the first version lost that record on a second
+// apply and a renamed project has the old paths in it.
+export function exposed(root) {
+  const settings = readSettings(root)
+  const libs = new Set([defaultLib(root), ...readRounds(join(root, STATE)).map((round) => round.lib)])
+  const routers = readdirSync(root).map((n) => {
+    try {
+      return readFileSync(join(root, n, 'SKILL.md'), 'utf8')
+    } catch {
+      return ''
+    }
+  })
+  const offered = (dir) => routers.some((text) => ['`', '/'].some((c) => text.includes(`${c}${dir}/SKILL.md`)))
+  return [...libs].filter((lib) => lib && there(lib)).flatMap((lib) =>
+    scan(lib, settings)
+      .filter((s) => s.barred && offered(s.dir))
+      .map((s) => ({ dir: s.dir, why: s.barred, lib })),
+  )
+}
+
 function readRounds(file) {
   if (!existsSync(file)) return []
-  const state = JSON.parse(readFileSync(file, 'utf8'))
+  let state
+  try {
+    state = JSON.parse(readFileSync(file, 'utf8').replace(/^\ufeff/, ''))
+  } catch {
+    throw new Error(`cannot read ${file}, the record of earlier applies; nothing was moved`)
+  }
   if (Array.isArray(state.rounds)) return state.rounds
   // State written before rounds existed: one apply, no file hashes.
   return state.ops ? [{ lib: state.lib, ops: state.ops, at: state.at }] : []
@@ -135,10 +196,17 @@ export function apply(plan, { root, lib, dryRun }) {
   const planned = ops(plan, { root, lib })
 
   // Fail before touching anything rather than half way through.
-  const problems = problemsWith(plan, planned)
+  const at = { root, settings: readSettings(root) }
+  const problems = problemsWith(plan, planned, at)
   if (problems.length) throw new Error(`refusing to apply:\n  ${problems.join('\n  ')}`)
 
-  if (dryRun) return { applied: [], planned }
+  const lost = lostBehindRouters(plan, at)
+  if (dryRun) return { applied: [], planned, lost }
+
+  // Read before the first move, written inside the block that undoes a failure:
+  // without the record there is no way back.
+  const file = join(root, STATE)
+  const rounds = readRounds(file)
 
   mkdirSync(lib, { recursive: true })
   const done = []
@@ -146,7 +214,7 @@ export function apply(plan, { root, lib, dryRun }) {
     for (const op of planned) {
       if (op.kind === 'write') {
         const r = plan.routers.find((x) => x.name === op.router)
-        const md = `---\nname: ${r.name}\ndescription: ${r.description}\n---\n\n${routerBody(r, lib)}`
+        const md = `---\n${routerHeader(r)}\n---\n\n${routerBody(r, lib)}`
         // Not recursive and not overwriting: the folder must be new, which
         // the checks above made sure of.
         mkdirSync(dirname(op.path))
@@ -157,18 +225,15 @@ export function apply(plan, { root, lib, dryRun }) {
         done.push(op)
       }
     }
+    // A second apply adds a round instead of replacing the record of the first,
+    // so revert can still reach everything the first one moved.
+    writeRounds(file, root, [...rounds, { lib, ops: done, at: new Date().toISOString() }])
   } catch (err) {
     const { failed } = undo(done)
     throw new Error(failed.length ? `${err.message}\nand could not undo:\n  ${failed.join('\n  ')}` : err.message)
   }
 
-  // A second apply adds a round instead of replacing the record of the first,
-  // so revert can still reach everything the first one moved.
-  const file = join(root, STATE)
-  const rounds = readRounds(file)
-  rounds.push({ lib, ops: done, at: new Date().toISOString() })
-  writeRounds(file, root, rounds)
-  return { applied: done, planned }
+  return { applied: done, planned, lost }
 }
 
 // Undoes ops newest first. Returns the ops it could not undo (in their original

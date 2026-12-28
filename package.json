@@ -1,6 +1,6 @@
 {
   "name": "@fabi-spl/skill-router",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Measure what a Claude Code skill catalog costs per turn, and route it down without deleting anything.",
   "bin": { "skill-router": "bin/skill-router.mjs" },
   "type": "module",

@@ -61,6 +61,46 @@ as its own round, and `revert` undoes every round, newest first. It removes
 only the router files `apply` wrote, and a router folder only once it is
 empty; anything else it finds there stays and is listed.
 
+### What it leaves alone
+
+`plan` names every skill it keeps out of the routers, with the reason.
+
+- **Skills you barred from the model.** That is `disable-model-invocation: true`
+  in the header, `user-invocable-only` or `off` under `skillOverrides`, or a
+  `Skill(...)` rule under deny or ask in your settings. `apply` reads headers and
+  settings again and refuses to move one, even if you wrote it into the plan by
+  hand. It reads your own settings, the ones around the skills folder and the
+  ones of the project you run it in. It cannot see a bar in another project or in
+  managed settings.
+- **Skills that only work when Claude Code loads them.** `context: fork`,
+  `disallowed-tools`, `hooks`, `paths`, a `.claude-plugin` folder, and commands
+  that run while the skill loads. You can still write one into the plan. `apply`
+  then tells you what stops applying. It says the same for `allowed-tools`,
+  `model` and `effort`, which do not keep a skill out.
+
+Two things a router does to every skill behind it. It loses its `/name`, so take
+a skill you start by hand out of the plan. And a relative link to a neighbour,
+such as `../other-skill/SKILL.md`, leads nowhere once only one of the two has
+moved.
+
+`measure` counts what Claude Code shows the model, and names the skills it leaves
+out. The library behind the numbers on this page has none of these marks, so the
+numbers are the same either way.
+
+**If you ran version 1.0.0, run `measure` once.** That version did not know the
+marks. On six made up skills it put a production deploy marked
+`disable-model-invocation: true` behind a router, and the model followed it in 4
+of 4 runs, twice without being asked to deploy. With 1.1.0 it was 0 of 4 (Claude
+Code 2.1.352, Haiku 5.5). `measure` warns if a router of yours offers a barred
+skill. `revert` puts every file back, then plan again. A 1.0.0 from before 29
+November 2026 kept no record of the first `apply` if you ran a second one. Then
+move the folders that stay in `skills-lib/` back yourself.
+
+1.0.0 also copied each description into the router as it was. A command in one,
+written the way a skill runs a command while it loads, ran as soon as the router
+was opened, if your permissions let it. `revert`, plan and apply write the router
+anew without it.
+
 **The clustering is mechanical; the grouping is not.** On the 89-skill catalog
 above the automatic pass reaches 35 entries and 19,114 bytes, a 69% cut. The
 hand-grouped version in this README reaches 9 entries and 8,351 bytes, 86%.

@@ -5,6 +5,9 @@
 // by shared trigger vocabulary, and price the result. What comes out is an
 // editable plan, not a decision. The description it drafts for each router is
 // a starting point assembled from the vocabulary its members actually use.
+//
+// Some skills never enter a group: the ones their owner barred from the model,
+// and the ones that only work when Claude Code loads them. The plan names them.
 
 import { tokens } from './catalog.mjs'
 
@@ -125,9 +128,18 @@ function draftDescription(members, terms) {
   )
 }
 
+// Both values are quoted. The drafted description holds `Covers: a, b`, and an
+// unquoted colon is where a strict YAML reader stops. A JSON string is a valid
+// YAML one.
+export const routerHeader = ({ name, description }) =>
+  `name: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}`
+
 export function plan(measured, { threshold = 0.09, maxSize = 14, minSize = 3 } = {}) {
-  const groups = cluster(measured.skills, { threshold, maxSize })
-  const idf = inverseFrequency(measured.skills)
+  const stays = (s) => s.barred || s.needsLoader.length > 0
+  const left = measured.skills.filter(stays)
+  const routable = measured.skills.filter((s) => !stays(s))
+  const groups = cluster(routable, { threshold, maxSize })
+  const idf = inverseFrequency(routable)
 
   const routers = []
   const unrouted = []
@@ -144,7 +156,7 @@ export function plan(measured, { threshold = 0.09, maxSize = 14, minSize = 3 } =
       description,
       // Frontmatter is `name:` + `description:` plus the two `---` fences the
       // measurement counts between. Estimated the same way it will be measured.
-      catalogBytes: Buffer.byteLength(`name: ${name}\ndescription: ${description}`, 'utf8'),
+      catalogBytes: Buffer.byteLength(routerHeader({ name, description }), 'utf8'),
       members: members.map((m) => ({ dir: m.dir, description: m.description, symlink: m.isSymlink })),
     })
   }
@@ -164,9 +176,10 @@ export function plan(measured, { threshold = 0.09, maxSize = 14, minSize = 3 } =
     used.add(n)
   }
 
+  const flat = [...unrouted, ...left.filter((s) => s.listed)]
   const afterBytes =
     routers.reduce((n, r) => n + r.catalogBytes, 0) +
-    unrouted.reduce((n, s) => n + s.catalogBytes, 0)
+    flat.reduce((n, s) => n + s.catalogBytes, 0)
 
   return {
     generatedBy: 'skill-router plan',
@@ -178,11 +191,18 @@ export function plan(measured, { threshold = 0.09, maxSize = 14, minSize = 3 } =
       catalogTokens: measured.catalogTokens,
     },
     after: {
-      entries: routers.length + unrouted.length,
+      entries: routers.length + flat.length,
       catalogBytes: afterBytes,
       catalogTokens: tokens(afterBytes),
     },
     routers,
     unrouted: unrouted.map((s) => ({ dir: s.dir, catalogBytes: s.catalogBytes })),
+    // Not a suggestion like the groups are: apply refuses a barred skill even
+    // when someone writes it into a router by hand.
+    leftAlone: left.map((s) => ({
+      dir: s.dir,
+      barred: !!s.barred,
+      why: s.barred || s.needsLoader.join(', '),
+    })),
   }
 }

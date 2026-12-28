@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// skill-router — measure what a Claude Code skill catalog costs per turn, and
+// skill-router: measure what a Claude Code skill catalog costs per turn, and
 // route it down without deleting anything.
 //
 //   skill-router measure [root]        what the catalog costs right now
@@ -9,14 +9,16 @@
 //
 // Default root is ~/.claude/skills. Nothing is ever deleted: apply moves the
 // originals to a sibling skills-lib/, which is not a skills root, so it reaches
-// no catalog and stays readable by path.
+// no catalog and stays readable by path. A skill its owner barred from the
+// model (disable-model-invocation, skillOverrides, a Skill permission rule) is
+// left where it is.
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve, dirname, basename } from 'node:path'
+import { join, resolve, basename } from 'node:path'
 import { measure } from '../src/catalog.mjs'
 import { plan as makePlan } from '../src/plan.mjs'
-import { apply, revert, ops } from '../src/apply.mjs'
+import { apply, defaultLib, exposed, revert } from '../src/apply.mjs'
 
 // Options that take a value consume the word after them (or `--name=value`),
 // so `plan --out mine.json ~/skills` reads mine.json as the plan file and
@@ -61,10 +63,22 @@ const num = (name, fallback) => {
 
 const DEFAULT_ROOT = join(homedir(), '.claude', 'skills')
 const n = (x) => x.toLocaleString('en-US')
-const pct = (before, after) => (before ? `${Math.round((1 - after / before) * 100)}%` : '—')
+const pct = (before, after) => (before ? `${Math.round((1 - after / before) * 100)}%` : 'n/a')
+
+// An earlier apply may have put barred skills behind a router. Say so before
+// anything else, on the commands people run anyway.
+function warnExposed(root) {
+  const found = exposed(root)
+  if (!found.length) return
+  console.error(`WARNING: a router offers the model ${found.length === 1 ? 'a skill' : `${found.length} skills`} its owner barred from it:`)
+  for (const s of found) console.error(`  ${s.dir}  (${s.why})`)
+  console.error(`Put everything back, then plan again:\n  skill-router revert ${root}\n  skill-router plan ${root}`)
+  console.error(`If revert leaves a folder in ${[...new Set(found.map((s) => s.lib))].join(', ')}, move it back to ${root} yourself.\n`)
+}
 
 function cmdMeasure(root) {
   const m = measure(root)
+  warnExposed(root)
   if (flag('json')) return console.log(JSON.stringify(m, (k, v) => (k === 'skills' || k === 'occupied' ? undefined : v), 2))
   console.log(`root                ${m.root}`)
   console.log(`entries             ${n(m.entries)}`)
@@ -73,6 +87,10 @@ function cmdMeasure(root) {
   console.log(`body bytes          ${n(m.bodyBytes)}      (loaded on demand, not per turn)`)
   console.log(`mean per entry      ${n(m.meanEntry)} bytes`)
   if (m.largest) console.log(`largest entry       ${m.largest.name} (${n(m.largest.bytes)} bytes)`)
+  if (m.unlisted.length) {
+    console.log(`not in the catalog  ${n(m.unlisted.length)}      (Claude Code does not list them, so they cost nothing per turn)`)
+    for (const s of m.unlisted) console.log(`                      ${s.dir}: ${s.why}`)
+  }
   if (m.symlinks) console.log(`symlinked           ${m.symlinks}      (moved as links, never copied)`)
   if (m.catalogBytes < 4000) console.log(`\nUnder ~4 KB. This is not your problem yet.`)
 }
@@ -83,6 +101,7 @@ function cmdPlan(root) {
     maxSize: num('max-size', 14),
     minSize: num('min-size', 3),
   })
+  warnExposed(root)
   const out = resolve(opt('out', 'router-plan.json'))
   writeFileSync(out, JSON.stringify(p, null, 2), 'utf8')
 
@@ -103,6 +122,9 @@ function cmdPlan(root) {
   }
   if (p.unrouted.length) console.log(`\n  unrouted (${p.unrouted.length}): ${p.unrouted.map((s) => s.dir).join(', ')}`)
 
+  leftAlone(p, true, 'their owner barred them from the model')
+  leftAlone(p, false, 'they only work when Claude Code loads them')
+
   console.log(`\nwrote ${out}`)
   console.log(
     `\nThe grouping is mechanical and the descriptions are drafts. A router's\n` +
@@ -112,27 +134,42 @@ function cmdPlan(root) {
   )
 }
 
+function leftAlone(p, barred, reason) {
+  const some = p.leftAlone.filter((s) => s.barred === barred)
+  if (!some.length) return
+  console.log(`\n  left where they are (${some.length}), because ${reason}:`)
+  for (const s of some) console.log(`    ${s.dir}  (${s.why})`)
+}
+
+function sayLost(lost) {
+  if (!lost.length) return
+  console.log(`\nBehind a router the model reads the file itself, so these header settings stop applying:`)
+  for (const s of lost) console.log(`  ${s.dir}: ${s.what.join(', ')}`)
+}
+
 function cmdApply(planPath) {
   const file = resolve(planPath || 'router-plan.json')
-  if (!existsSync(file)) throw new Error(`no plan at ${file} — run \`skill-router plan\` first`)
+  if (!existsSync(file)) throw new Error(`no plan at ${file}. Run \`skill-router plan\` first`)
   const p = JSON.parse(readFileSync(file, 'utf8'))
   const root = resolve(opt('root', p.root))
-  const lib = resolve(opt('lib', join(dirname(root), `${basename(root)}-lib`)))
+  const lib = resolve(opt('lib', defaultLib(root)))
 
   if (!flag('yes')) {
     // The same checks apply runs, so a stale plan is refused before --yes.
-    const { planned } = apply(p, { root, lib, dryRun: true })
+    const { planned, lost } = apply(p, { root, lib, dryRun: true })
     for (const op of planned) {
       if (op.kind === 'write') console.log(`  write  ${op.path}`)
       else console.log(`  move   ${op.from}\n      -> ${op.to}${op.symlink ? '   (symlink)' : ''}`)
     }
+    sayLost(lost)
     console.log(`\n${planned.length} operations. Nothing written. Re-run with --yes to apply.`)
     return
   }
 
-  const { applied } = apply(p, { root, lib, dryRun: false })
+  const { applied, lost } = apply(p, { root, lib, dryRun: false })
   console.log(`applied ${applied.length} operations`)
   console.log(`library  ${lib}`)
+  sayLost(lost)
   console.log(`\nRestart your client so it re-reads the catalog, then:\n  skill-router measure ${root}`)
   console.log(`\nUndo with:\n  skill-router revert ${root}`)
 }
@@ -146,7 +183,7 @@ function cmdRevert(root) {
 try {
   ;({ words, opts } = parseArgs(process.argv.slice(2)))
   const [cmd, ...rest] = words
-  const root = resolve(rest[0] || DEFAULT_ROOT)
+  const root = resolve(rest[0] || opt('root', DEFAULT_ROOT))
   if (cmd === 'measure' || !cmd) cmdMeasure(root)
   else if (cmd === 'plan') cmdPlan(root)
   else if (cmd === 'apply') cmdApply(rest[0])
