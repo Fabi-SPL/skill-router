@@ -6,6 +6,9 @@
 # So the catalog cost is the sum of the frontmatter blocks, and that is what this
 # measures. Run it against any skills root.
 #
+# A skill with `disable-model-invocation: true` is not in that catalog, so it is
+# counted apart. Settings can hide a skill too; bin/skill-router.mjs reads those.
+#
 #   ./measure.sh ~/.claude/skills          # the live catalog
 #   ./measure.sh ~/.claude/skills-lib      # what it looked like before
 #
@@ -17,6 +20,7 @@ fm_bytes=0
 body_bytes=0
 biggest_name=""
 biggest_size=0
+unlisted=0
 
 for dir in "$ROOT"/*/; do
   file="$dir/SKILL.md"
@@ -26,6 +30,11 @@ for dir in "$ROOT"/*/; do
   fm=$(awk 'NR==1 && /^---/ {p=1; next} p && /^---/ {exit} p' "$file")
   size=${#fm}
   body=$(wc -c < "$file")
+
+  if printf '%s\n' "$fm" | grep -qiE "^[\"']?disable-model-invocation[\"']?:[[:space:]]*[\"']?(true|yes|on|1)"; then
+    unlisted=$((unlisted + 1))
+    continue
+  fi
 
   entries=$((entries + 1))
   fm_bytes=$((fm_bytes + size))
@@ -48,3 +57,5 @@ printf 'catalog tokens      ~%d\n' "$tokens"
 printf 'body bytes          %d      (loaded on demand, not per turn)\n' "$body_bytes"
 [ "$entries" -gt 0 ] && printf 'mean per entry      %d bytes\n' "$((fm_bytes / entries))"
 printf 'largest entry       %s (%d bytes)\n' "$biggest_name" "$biggest_size"
+[ "$unlisted" -gt 0 ] && printf 'not in the catalog  %d      (barred from the model, cost nothing per turn)\n' "$unlisted"
+exit 0

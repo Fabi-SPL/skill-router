@@ -72,7 +72,10 @@ const planOf = (dir, name = 'router-plan.json') => JSON.parse(readFileSync(join(
 const leadRouter = (plan) => plan.routers.find((r) => r.members.some((m) => m.dir === 'cold-email'))
 
 function cli(cwd, ...args) {
-  const r = spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' })
+  // The fixture is the home folder, so no test can reach the user's own skills
+  // or read the user's settings.
+  const env = { ...process.env, HOME: cwd, USERPROFILE: cwd, CLAUDE_CONFIG_DIR: join(cwd, 'no-config') }
+  const r = spawnSync(process.execPath, [BIN, ...args], { cwd, env, encoding: 'utf8' })
   return { code: r.status, out: `${r.stdout}${r.stderr}` }
 }
 

@@ -48,6 +48,10 @@ Seven routers came out of 89 skills:
 
 Three skills stayed unrouted because they are loaded reflexively rather than by category, and burying them behind a router would add a hop to the most frequent path.
 
+Leave out every skill its owner barred from the model: `disable-model-invocation: true` in the header, `skillOverrides` or a `Skill(...)` permission rule in the settings. Behind a router the model reads the moved file itself, so the bar is gone and nothing says so. The owner loses `/name` at the same time. The first version of the tool in this repo got this wrong.
+
+Leave out skills that need Claude Code to load them, too: `context: fork`, `disallowed-tools`, `hooks`, `paths`, and commands that run at load. Those settings do nothing in a file the model opens on its own.
+
 ## 4. Write the router body as pointers
 
 The body is a table. Each row names a skill, one line on when it applies, and the path to read.
