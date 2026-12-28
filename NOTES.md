@@ -53,7 +53,7 @@ Discovered that 51 of the 95 skill folders are symlinks, pointing to `~/.agents/
 **Skill Catalog Restructured to 10 Entries (7 Routers)**  
 `file_change`
 
-The global skill catalog was restructured from 91 entries to 10, comprising 7 router skills and 3 top-level unrouted skills (`lucid-caveman`, `message-core`, `product-template`). All 88 original skills are preserved in `~/.claude/skills-lib/`, with symlinks intact, ensuring no content loss while drastically reducing catalog size.
+The global skill catalog was restructured from 91 entries to 10, comprising 7 router skills and 3 top-level unrouted skills (`message-core`, `product-template` and one of my own). All 88 original skills are preserved in `~/.claude/skills-lib/`, with symlinks intact, ensuring no content loss while drastically reducing catalog size.
 
 **Skill Catalog Changes Apply to Both Claude Code and HQ2**  
 `finding`

@@ -28,7 +28,7 @@ Three changes came out of that:
 - Hold the catalog to an accepted list of names and check it every night. Mine files on any skill that arrived, any router that dropped out, descriptions that grew more than 500 characters past what was accepted, and a ceiling of 18 entries and 16,000 characters. A count budget with headroom lets skills in one at a time.
 - Check how deep the harness walks each root. Mine walked recursively and listed 19 skills a desktop app had synced into a subfolder, so the listing was already at 32 before the switch was lost. One level deep is enough for a catalog of routers.
 
-Check for symlinks before you plan any file moves. 51 of my 95 skill folders were symlinks into `~/.agents/skills` and `lucid-od-skills`, which are repos I do not own. Those cannot be copied into a router's `refs/` without forking someone else's work, so routers point at them rather than absorbing them.
+Check for symlinks before you plan any file moves. 51 of my 95 skill folders were symlinks into `~/.agents/skills` and a second skills folder, which are repos I do not own. Those cannot be copied into a router's `refs/` without forking someone else's work, so routers point at them rather than absorbing them.
 
 ## 3. Group by trigger, not by topic
 
@@ -44,7 +44,7 @@ Seven routers came out of 89 skills:
 | `writing-copy` | copywriting, editing, content strategy, social, marketing psychology, prose scoring |
 | `research` | the deep-research routes and the due-diligence report engine |
 | `infra-meta` | orchestration, multi-model council, subagent delegation, browser automation, shipping discipline |
-| `lucid-internal` | the personal CLI, session housekeeping, calendar, notifications |
+| one for my own tools | the personal CLI, session housekeeping, calendar, notifications |
 
 Three skills stayed unrouted because they are loaded reflexively rather than by category, and burying them behind a router would add a hop to the most frequent path.
 

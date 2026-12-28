@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// skill-router — measure what a Claude Code skill catalog costs per turn, and
+// skill-router: measure what a Claude Code skill catalog costs per turn, and
 // route it down without deleting anything.
 //
 //   skill-router measure [root]        what the catalog costs right now
@@ -63,7 +63,7 @@ const num = (name, fallback) => {
 
 const DEFAULT_ROOT = join(homedir(), '.claude', 'skills')
 const n = (x) => x.toLocaleString('en-US')
-const pct = (before, after) => (before ? `${Math.round((1 - after / before) * 100)}%` : '—')
+const pct = (before, after) => (before ? `${Math.round((1 - after / before) * 100)}%` : 'n/a')
 
 // An earlier apply may have put barred skills behind a router. Say so before
 // anything else, on the commands people run anyway.
@@ -149,7 +149,7 @@ function sayLost(lost) {
 
 function cmdApply(planPath) {
   const file = resolve(planPath || 'router-plan.json')
-  if (!existsSync(file)) throw new Error(`no plan at ${file} — run \`skill-router plan\` first`)
+  if (!existsSync(file)) throw new Error(`no plan at ${file}. Run \`skill-router plan\` first`)
   const p = JSON.parse(readFileSync(file, 'utf8'))
   const root = resolve(opt('root', p.root))
   const lib = resolve(opt('lib', defaultLib(root)))
